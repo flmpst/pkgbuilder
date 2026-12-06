@@ -114,6 +114,13 @@ func cmdBuild(args []string) int {
 		}
 		fmt.Printf("==> Created %s (%d files, install_size=%d bytes)\n",
 			res.OutputPath, res.FileCount, res.InstallSize)
+		for _, sub := range res.Subpackages {
+			for _, w := range sub.Warnings {
+				fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+			}
+			fmt.Printf("==> Created %s (%d files, install_size=%d bytes)\n",
+				sub.OutputPath, sub.FileCount, sub.InstallSize)
+		}
 	}
 	return 0
 }
@@ -130,9 +137,9 @@ func cmdLint(args []string) int {
 		fmt.Fprintf(os.Stderr, "lint failed: %v\n", err)
 		return 1
 	}
-	fmt.Printf("OK: %s %s-%d (arches: %v, multi_arch=%s, impact=%s)\n",
+	fmt.Printf("OK: %s %s-%d (arches: %v, splits: %v, multi_arch=%s, impact=%s)\n",
 		r.Package.Name, r.Package.Version, r.Package.Release,
-		r.TargetArches(), r.Package.MultiArch, r.Package.Impact)
+		r.TargetArches(), r.SplitNames(), r.Package.MultiArch, r.Package.Impact)
 	return 0
 }
 

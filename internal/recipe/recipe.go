@@ -25,25 +25,44 @@ type Recipe struct {
 	Depends    DependsSpec             `toml:"depends"`
 	Build      BuildSpec               `toml:"build"`
 	Arch       map[string]ArchOverride `toml:"arch"`
+	Splits     map[string]SplitSpec    `toml:"split"`
 	PostCommit string                  `toml:"post_commit"`
 	RecipeDir  string                  `toml:"-"`
 }
 
+type SplitSpec struct {
+	Description string      `toml:"description"`
+	Files       []string    `toml:"files"`
+	Tags        []string    `toml:"tags"`
+	Essential   *bool       `toml:"essential"`
+	MultiArch   string      `toml:"multi_arch"`
+	Impact      string      `toml:"impact"`
+	AutoELFDeps *bool       `toml:"auto_elf_deps"`
+	Depends     []string    `toml:"depends"`
+	OptDepends  []OptDepend `toml:"opt"`
+	Provides    []string    `toml:"provides"`
+	Conflicts   []string    `toml:"conflicts"`
+	Replaces    []string    `toml:"replaces"`
+	Backup      []string    `toml:"backup"`
+	Notices     []string    `toml:"notices"`
+	PostCommit  string      `toml:"post_commit"`
+}
+
 type PackageSpec struct {
-	Name          string   `toml:"name"`
-	Version       string   `toml:"version"`
-	Release       int      `toml:"release"`
-	Arch          string   `toml:"arch"`
-	Description   string   `toml:"description"`
-	Homepage      string   `toml:"homepage"`
-	Licenses      []string `toml:"licenses"`
-	Tags          []string `toml:"tags"`
-	Builder       string   `toml:"builder"`
-	Essential     bool     `toml:"essential"`
-	MultiArch     string   `toml:"multi_arch"`
-	Impact        string   `toml:"impact"`
-	Backup        []string `toml:"backup"`
-	Notices       []string `toml:"notices"`
+	Name        string   `toml:"name"`
+	Version     string   `toml:"version"`
+	Release     int      `toml:"release"`
+	Arch        string   `toml:"arch"`
+	Description string   `toml:"description"`
+	Homepage    string   `toml:"homepage"`
+	Licenses    []string `toml:"licenses"`
+	Tags        []string `toml:"tags"`
+	Builder     string   `toml:"builder"`
+	Essential   bool     `toml:"essential"`
+	MultiArch   string   `toml:"multi_arch"`
+	Impact      string   `toml:"impact"`
+	Backup      []string `toml:"backup"`
+	Notices     []string `toml:"notices"`
 }
 
 type SourceSpec struct {
@@ -205,7 +224,39 @@ func (r *Recipe) Validate() error {
 			return fmt.Errorf("sources[%d] (%s): sha256 is required for HTTP/HTTPS sources (or set skip_verify = true)", i, s.URL)
 		}
 	}
+	for splitName, sp := range r.Splits {
+		if strings.TrimSpace(splitName) == "" || strings.ContainsAny(splitName, " \t/:") {
+			return fmt.Errorf("split.%q contains invalid characters", splitName)
+		}
+		if splitName == r.Package.Name {
+			return fmt.Errorf("split.%s cannot have the same name as package.name", splitName)
+		}
+		if len(sp.Files) == 0 {
+			return fmt.Errorf("split.%s.files must specify at least one file pattern", splitName)
+		}
+		if sp.MultiArch != "" && !containsStr(ValidMultiArch, sp.MultiArch) {
+			return fmt.Errorf("split.%s: invalid multi_arch %q (allowed: %s)",
+				splitName, sp.MultiArch, strings.Join(ValidMultiArch, ", "))
+		}
+		if sp.Impact != "" && !containsStr(ValidImpact, sp.Impact) {
+			return fmt.Errorf("split.%s: invalid impact %q (allowed: %s)",
+				splitName, sp.Impact, strings.Join(ValidImpact, ", "))
+		}
+	}
 	return nil
+}
+
+// SplitNames returns sorted subpackage names declared under [split.*].
+func (r *Recipe) SplitNames() []string {
+	if len(r.Splits) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(r.Splits))
+	for name := range r.Splits {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // TargetArches returns all architectures declared for this recipe.

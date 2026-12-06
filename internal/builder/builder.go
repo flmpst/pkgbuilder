@@ -34,6 +34,7 @@ type BuildResult struct {
 	FileCount   int
 	InstallSize int64
 	Warnings    []string
+	Subpackages []BuildResult
 }
 
 var allowedTopLevel = map[string]bool{
@@ -118,25 +119,28 @@ func Build(r *recipe.Recipe, opts Options) (*BuildResult, error) {
 		stripBinaries(pkgDir)
 	}
 
-	depends := append([]string{}, r.Depends.Run...)
-	provides := append([]string{}, r.Depends.Provides...)
-
-	if target.AutoELFDeps {
-		fmt.Printf("==> Scanning ELF SONAME & symbol versions...\n")
-		scanRes, err := elfscan.ScanDir(pkgDir)
+	var subResults []BuildResult
+	if len(r.Splits) > 0 {
+		splitsRoot := filepath.Join(workRoot, "splits")
+		splitDirs, err := partitionSplits(pkgDir, splitsRoot, r, target)
 		if err != nil {
-			return nil, fmt.Errorf("elf scan: %w", err)
+			return nil, err
 		}
-		provides = mergeUnique(provides, scanRes.Provides)
-		depends = mergeUnique(depends, scanRes.Depends)
+		for _, splitName := range r.SplitNames() {
+			splitDir, ok := splitDirs[splitName]
+			if !ok {
+				continue
+			}
+			sp := r.Splits[splitName]
+			res, err := packSplit(r, target, splitName, sp, splitDir, opts)
+			if err != nil {
+				return nil, err
+			}
+			subResults = append(subResults, *res)
+		}
 	}
 
-	warnings, err := lintPkgDir(pkgDir, r.Package.Backup)
-	if err != nil {
-		return nil, err
-	}
-
-	meta := &flp.Meta{
+	mainMeta := &flp.Meta{
 		MetaVersion: recipe.CurrentMetaVersion,
 		Name:        r.Package.Name,
 		Version:     r.Package.Version,
@@ -150,31 +154,266 @@ func Build(r *recipe.Recipe, opts Options) (*BuildResult, error) {
 		Essential:   r.Package.Essential,
 		MultiArch:   r.Package.MultiArch,
 		Impact:      r.Package.Impact,
-		Depends:     depends,
+		Depends:     append([]string{}, r.Depends.Run...),
 		OptDepends:  r.Depends.Opt,
-		Provides:    provides,
+		Provides:    append([]string{}, r.Depends.Provides...),
 		Conflicts:   r.Depends.Conflicts,
 		Replaces:    r.Depends.Replaces,
 		Backup:      r.Package.Backup,
 		Notices:     r.Package.Notices,
 	}
 
-	outName := fmt.Sprintf("%s-%s-%d-%s.flp", r.Package.Name, r.Package.Version, r.Package.Release, target.Arch)
+	mainRes, err := packDir(pkgDir, mainMeta, r.PostCommit, target.AutoELFDeps, opts)
+	if err != nil {
+		return nil, err
+	}
+	mainRes.Subpackages = subResults
+	return mainRes, nil
+}
+
+func packSplit(r *recipe.Recipe, target recipe.ResolvedTarget, splitName string, sp recipe.SplitSpec, splitDir string, opts Options) (*BuildResult, error) {
+	desc := sp.Description
+	if desc == "" {
+		desc = r.Package.Description
+	}
+	multiArch := sp.MultiArch
+	if multiArch == "" {
+		multiArch = r.Package.MultiArch
+	}
+	impact := sp.Impact
+	if impact == "" {
+		impact = r.Package.Impact
+	}
+	essential := r.Package.Essential
+	if sp.Essential != nil {
+		essential = *sp.Essential
+	}
+	autoELF := target.AutoELFDeps
+	if sp.AutoELFDeps != nil {
+		autoELF = *sp.AutoELFDeps
+	}
+	tags := sp.Tags
+	if len(tags) == 0 {
+		tags = r.Package.Tags
+	}
+
+	deps := make([]string, 0, len(sp.Depends))
+	for _, d := range sp.Depends {
+		deps = append(deps, expandVars(d, r, target))
+	}
+
+	meta := &flp.Meta{
+		MetaVersion: recipe.CurrentMetaVersion,
+		Name:        splitName,
+		Version:     r.Package.Version,
+		Release:     r.Package.Release,
+		Arch:        target.Arch,
+		Description: desc,
+		Homepage:    r.Package.Homepage,
+		Licenses:    r.Package.Licenses,
+		Tags:        tags,
+		Builder:     r.Package.Builder,
+		Essential:   essential,
+		MultiArch:   multiArch,
+		Impact:      impact,
+		Depends:     deps,
+		OptDepends:  sp.OptDepends,
+		Provides:    append([]string{}, sp.Provides...),
+		Conflicts:   sp.Conflicts,
+		Replaces:    sp.Replaces,
+		Backup:      sp.Backup,
+		Notices:     sp.Notices,
+	}
+
+	return packDir(splitDir, meta, sp.PostCommit, autoELF, opts)
+}
+
+func packDir(rootDir string, meta *flp.Meta, postCommit string, autoELF bool, opts Options) (*BuildResult, error) {
+	if autoELF {
+		fmt.Printf("==> Scanning ELF SONAME & symbol versions for %s...\n", meta.Name)
+		scanRes, err := elfscan.ScanDir(rootDir)
+		if err != nil {
+			return nil, fmt.Errorf("elf scan (%s): %w", meta.Name, err)
+		}
+		meta.Provides = mergeUnique(meta.Provides, scanRes.Provides)
+		meta.Depends = mergeUnique(meta.Depends, scanRes.Depends)
+	}
+
+	warnings, err := lintPkgDir(rootDir, meta.Backup)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", meta.Name, err)
+	}
+
+	outName := fmt.Sprintf("%s-%s-%d-%s.flp", meta.Name, meta.Version, meta.Release, meta.Arch)
 	outPath := filepath.Join(opts.OutDir, outName)
 
 	fmt.Printf("==> Packing %s...\n", outPath)
-	fileCount, err := flp.PackWithCompression(pkgDir, meta, r.PostCommit, outPath, opts.Compression)
+	fileCount, err := flp.PackWithCompression(rootDir, meta, postCommit, outPath, opts.Compression)
 	if err != nil {
-		return nil, fmt.Errorf("pack flp: %w", err)
+		return nil, fmt.Errorf("pack flp (%s): %w", meta.Name, err)
 	}
 
 	return &BuildResult{
 		OutputPath:  outPath,
-		Arch:        target.Arch,
+		Arch:        meta.Arch,
 		FileCount:   fileCount,
 		InstallSize: meta.InstallSize,
 		Warnings:    warnings,
 	}, nil
+}
+
+func partitionSplits(pkgDir, splitsRoot string, r *recipe.Recipe, target recipe.ResolvedTarget) (map[string]string, error) {
+	var allFiles []string
+	if err := filepath.Walk(pkgDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == pkgDir || info.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(pkgDir, path)
+		if err != nil {
+			return err
+		}
+		allFiles = append(allFiles, filepath.ToSlash(rel))
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	claimedBy := make(map[string]string)
+	splitFiles := make(map[string][]string)
+
+	for _, splitName := range r.SplitNames() {
+		sp := r.Splits[splitName]
+		patterns := make([]string, 0, len(sp.Files))
+		for _, p := range sp.Files {
+			patterns = append(patterns, normalizeSplitPattern(expandVars(p, r, target)))
+		}
+
+		for _, rel := range allFiles {
+			if matchAnySplitPattern(rel, patterns) {
+				if prev, ok := claimedBy[rel]; ok {
+					return nil, fmt.Errorf("split conflict: /%s matched by both %s and %s", rel, prev, splitName)
+				}
+				claimedBy[rel] = splitName
+				splitFiles[splitName] = append(splitFiles[splitName], rel)
+			}
+		}
+	}
+
+	splitDirs := make(map[string]string)
+	for _, splitName := range r.SplitNames() {
+		files := splitFiles[splitName]
+		if len(files) == 0 {
+			if target.StripNonLib {
+				fmt.Printf("==> Skipping empty split %s:%s (non-lib paths stripped)\n", splitName, target.Arch)
+				continue
+			}
+			return nil, fmt.Errorf("split.%s matched 0 files", splitName)
+		}
+
+		dstRoot := filepath.Join(splitsRoot, splitName)
+		if err := os.MkdirAll(dstRoot, 0755); err != nil {
+			return nil, err
+		}
+		for _, rel := range files {
+			srcPath := filepath.Join(pkgDir, filepath.FromSlash(rel))
+			dstPath := filepath.Join(dstRoot, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
+				return nil, err
+			}
+			if err := os.Rename(srcPath, dstPath); err != nil {
+				return nil, fmt.Errorf("move split file %s -> %s: %w", rel, splitName, err)
+			}
+		}
+		splitDirs[splitName] = dstRoot
+	}
+
+	pruneEmptyDirs(pkgDir)
+	return splitDirs, nil
+}
+
+func pruneEmptyDirs(root string) {
+	var dirs []string
+	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err == nil && info.IsDir() && path != root {
+			dirs = append(dirs, path)
+		}
+		return nil
+	})
+	// Walk deepest directories first
+	sort.Slice(dirs, func(i, j int) bool {
+		return len(dirs[i]) > len(dirs[j])
+	})
+	for _, d := range dirs {
+		entries, err := os.ReadDir(d)
+		if err == nil && len(entries) == 0 {
+			_ = os.Remove(d)
+		}
+	}
+}
+
+func expandVars(s string, r *recipe.Recipe, target recipe.ResolvedTarget) string {
+	repl := strings.NewReplacer(
+		"$PKGNAME", r.Package.Name,
+		"$PKGVER", r.Package.Version,
+		"$PKGREL", strconv.Itoa(r.Package.Release),
+		"$PKGARCH", target.Arch,
+		"$LIBDIR", target.LibDir,
+	)
+	return repl.Replace(s)
+}
+
+func normalizeSplitPattern(p string) string {
+	p = strings.TrimSpace(filepath.ToSlash(p))
+	p = strings.TrimPrefix(p, "/")
+	return strings.TrimSuffix(p, "/")
+}
+
+func matchAnySplitPattern(rel string, patterns []string) bool {
+	for _, pat := range patterns {
+		if pat == "" {
+			continue
+		}
+		if matchSplitPattern(rel, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchSplitPattern(rel, pat string) bool {
+	if strings.HasSuffix(pat, "/**") {
+		prefix := strings.TrimSuffix(pat, "/**")
+		return rel == prefix || strings.HasPrefix(rel, prefix+"/")
+	}
+	if strings.Contains(pat, "**") {
+		parts := strings.Split(pat, "**")
+		if len(parts) == 2 {
+			prefix := strings.TrimSuffix(parts[0], "/")
+			suffix := strings.TrimPrefix(parts[1], "/")
+			if prefix != "" && !strings.HasPrefix(rel, prefix+"/") && rel != prefix {
+				return false
+			}
+			if suffix == "" {
+				return true
+			}
+			base := filepath.Base(rel)
+			if ok, _ := filepath.Match(suffix, base); ok {
+				return true
+			}
+			return strings.HasSuffix(rel, suffix)
+		}
+	}
+	if ok, _ := filepath.Match(pat, rel); ok {
+		return true
+	}
+	// Directory prefix shorthand: "/usr/include" matches "/usr/include/foo.h"
+	if !strings.ContainsAny(pat, "*?[") && strings.HasPrefix(rel, pat+"/") {
+		return true
+	}
+	return false
 }
 
 func detectSourceDir(srcRoot, subdir string) string {
