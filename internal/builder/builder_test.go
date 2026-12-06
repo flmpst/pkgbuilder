@@ -43,6 +43,7 @@ printf 'Demo manual\n' > "$PKGDIR/usr/share/doc/demo/README"
 
 [arch.i386]
 libdir = "/usr/lib32"
+strip_non_lib = true
 
 [split.demo-dev]
 description = "Demo development files"

@@ -93,6 +93,7 @@ type BuildSpec struct {
 	OutOfTree   bool              `toml:"out_of_tree"`
 	Subdir      string            `toml:"subdir"`
 	Strip       *bool             `toml:"strip"`
+	StripNonLib *bool             `toml:"strip_non_lib"`
 	AutoELFDeps *bool             `toml:"auto_elf_deps"`
 	LibDir      string            `toml:"libdir"`
 	Env         map[string]string `toml:"env"`
@@ -285,6 +286,10 @@ func (r *Recipe) ResolveTarget(arch string) ResolvedTarget {
 	if r.Build.AutoELFDeps != nil {
 		autoELF = *r.Build.AutoELFDeps
 	}
+	stripNonLib := false
+	if r.Build.StripNonLib != nil {
+		stripNonLib = *r.Build.StripNonLib
+	}
 
 	env := make(map[string]string, len(r.Build.Env))
 	for k, v := range r.Build.Env {
@@ -305,7 +310,7 @@ func (r *Recipe) ResolveTarget(arch string) ResolvedTarget {
 	t := ResolvedTarget{
 		Arch:        arch,
 		LibDir:      r.Build.LibDir,
-		StripNonLib: arch == "i386", // MLFS default: 32-bit variants strip /usr/bin, /usr/include, /usr/share
+		StripNonLib: stripNonLib,
 		Strip:       strip,
 		AutoELFDeps: autoELF,
 		OutOfTree:   r.Build.OutOfTree,
