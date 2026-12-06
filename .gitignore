@@ -1,0 +1,4 @@
+/pkgbuilder
+/build/
+*.flp
+*.test
