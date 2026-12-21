@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"codeberg.org/flmp/pkgbuilder/internal/recipe"
+	"github.com/flmpst/pkgbuilder/internal/recipe"
 	"github.com/klauspost/compress/zstd"
 )
 

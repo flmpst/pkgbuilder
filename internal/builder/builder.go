@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"codeberg.org/flmp/pkgbuilder/internal/elfscan"
-	"codeberg.org/flmp/pkgbuilder/internal/fetch"
-	"codeberg.org/flmp/pkgbuilder/internal/flp"
-	"codeberg.org/flmp/pkgbuilder/internal/recipe"
+	"github.com/flmpst/pkgbuilder/internal/elfscan"
+	"github.com/flmpst/pkgbuilder/internal/fetch"
+	"github.com/flmpst/pkgbuilder/internal/flp"
+	"github.com/flmpst/pkgbuilder/internal/recipe"
 )
 
 type Options struct {

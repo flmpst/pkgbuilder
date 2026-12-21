@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"codeberg.org/flmp/pkgbuilder/internal/recipe"
+	"github.com/flmpst/pkgbuilder/internal/recipe"
 )
 
 const (

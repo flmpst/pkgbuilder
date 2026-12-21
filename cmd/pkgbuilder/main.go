@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"codeberg.org/flmp/pkgbuilder/internal/builder"
-	"codeberg.org/flmp/pkgbuilder/internal/flp"
-	"codeberg.org/flmp/pkgbuilder/internal/recipe"
+	"github.com/flmpst/pkgbuilder/internal/builder"
+	"github.com/flmpst/pkgbuilder/internal/flp"
+	"github.com/flmpst/pkgbuilder/internal/recipe"
 )
 
 const version = "2.0.0"

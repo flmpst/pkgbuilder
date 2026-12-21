@@ -1,4 +1,4 @@
-module codeberg.org/flmp/pkgbuilder
+module github.com/flmpst/pkgbuilder
 
 go 1.19
 

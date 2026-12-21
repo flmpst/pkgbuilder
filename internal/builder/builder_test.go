@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"codeberg.org/flmp/pkgbuilder/internal/flp"
-	"codeberg.org/flmp/pkgbuilder/internal/recipe"
+	"github.com/flmpst/pkgbuilder/internal/flp"
+	"github.com/flmpst/pkgbuilder/internal/recipe"
 )
 
 func TestSplitPackagesAndMultiArch(t *testing.T) {

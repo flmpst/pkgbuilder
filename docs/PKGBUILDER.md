@@ -274,13 +274,13 @@ name = "pkgbuilder"
 version = "2.0.0"
 release = 1
 description = "FMPM v2 package builder"
-homepage = "https://codeberg.org/flmp/pkgbuilder"
+homepage = "https://github.com/flmpst/pkgbuilder"
 licenses = ["MIT"]
 tags = ["dev", "flmp"]
 multi_arch = "foreign"
 
 [[sources]]
-url = "git+https://codeberg.org/flmp/pkgbuilder"
+url = "git+https://github.com/flmpst/pkgbuilder"
 ref = "v2.0.0"
 
 [depends]

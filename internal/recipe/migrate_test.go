@@ -13,7 +13,7 @@ ARCH = "x86_64"
 DEPEND = {"glibc": ">=2.40"}
 BREAK = {}
 SOURCE = [
-    "git+https://codeberg.org/flmp/pkgbuilder",
+    "git+https://github.com/flmpst/pkgbuilder",
 ]
 PREPARE = [
     "cp main.py src"
@@ -24,7 +24,7 @@ BUILD = [
 DESCRIPTION = "包构建器"
 LICENSE = "MIT, Apache-2.0"
 BUILDER = "tzdtwsj"
-HOMEPAGE = "https://codeberg.org/flmp/pkgbuilder"
+HOMEPAGE = "https://github.com/flmpst/pkgbuilder"
 `
 	r, warnings, err := ParseLegacyPKGMETA(legacy)
 	if err != nil {
@@ -39,7 +39,7 @@ HOMEPAGE = "https://codeberg.org/flmp/pkgbuilder"
 	if len(r.Depends.Run) != 1 || r.Depends.Run[0] != "glibc>=2.40" {
 		t.Fatalf("unexpected depends: %v", r.Depends.Run)
 	}
-	if len(r.Sources) != 1 || r.Sources[0].URL != "git+https://codeberg.org/flmp/pkgbuilder" {
+	if len(r.Sources) != 1 || r.Sources[0].URL != "git+https://github.com/flmpst/pkgbuilder" {
 		t.Fatalf("unexpected sources: %+v", r.Sources)
 	}
 	if len(warnings) == 0 {
