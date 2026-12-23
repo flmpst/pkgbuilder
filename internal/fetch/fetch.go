@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/flmpst/pkgbuilder/internal/recipe"
 	"github.com/klauspost/compress/zstd"
@@ -253,6 +254,12 @@ func extractTar(filePath, destDir, comp string) error {
 		return err
 	}
 
+	type dirTime struct {
+		path  string
+		mtime time.Time
+	}
+	var dirTimes []dirTime
+
 	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
@@ -271,7 +278,10 @@ func extractTar(filePath, destDir, comp string) error {
 			if err := os.MkdirAll(target, os.FileMode(hdr.Mode)&0777); err != nil {
 				return err
 			}
-		case tar.TypeReg:
+			if !hdr.ModTime.IsZero() {
+				dirTimes = append(dirTimes, dirTime{path: target, mtime: hdr.ModTime})
+			}
+		case tar.TypeReg, tar.TypeRegA:
 			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 				return err
 			}
@@ -284,6 +294,9 @@ func extractTar(filePath, destDir, comp string) error {
 				return err
 			}
 			out.Close()
+			if !hdr.ModTime.IsZero() {
+				_ = os.Chtimes(target, hdr.ModTime, hdr.ModTime)
+			}
 		case tar.TypeSymlink:
 			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 				return err
@@ -305,6 +318,10 @@ func extractTar(filePath, destDir, comp string) error {
 				return err
 			}
 		}
+	}
+	for i := len(dirTimes) - 1; i >= 0; i-- {
+		dt := dirTimes[i]
+		_ = os.Chtimes(dt.path, dt.mtime, dt.mtime)
 	}
 	return nil
 }
