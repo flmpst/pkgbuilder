@@ -56,6 +56,9 @@ func FetchAll(r *recipe.Recipe, srcDir, cacheDir string) error {
 		}
 
 		if src.NoExtract {
+			if err := stageFileIntoSrcDir(localFile, srcDir); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := maybeExtract(localFile, srcDir); err != nil {
@@ -63,6 +66,30 @@ func FetchAll(r *recipe.Recipe, srcDir, cacheDir string) error {
 		}
 	}
 	return nil
+}
+
+func stageFileIntoSrcDir(localFile, srcDir string) error {
+	absLocal, err := filepath.Abs(localFile)
+	if err != nil {
+		return err
+	}
+	absSrcDir, err := filepath.Abs(srcDir)
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(filepath.Dir(absLocal)) == filepath.Clean(absSrcDir) {
+		return nil
+	}
+	dest := filepath.Join(absSrcDir, filepath.Base(absLocal))
+	_ = os.Remove(dest)
+	if err := os.Symlink(absLocal, dest); err == nil {
+		return nil
+	}
+	info, err := os.Stat(absLocal)
+	if err != nil {
+		return err
+	}
+	return copyFile(absLocal, dest, info.Mode())
 }
 
 func fetchGit(src recipe.SourceSpec, srcDir string) error {
