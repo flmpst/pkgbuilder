@@ -211,9 +211,12 @@ func Inspect(flpPath string) (*Meta, int, error) {
 }
 
 func scanPkgDir(pkgDir string) ([]FileEntry, int64, error) {
-	var entries []FileEntry
-	var installSize int64
-	seenInodes := make(map[devIno]string)
+	type rawItem struct {
+		rel      string
+		fullPath string
+		info     os.FileInfo
+	}
+	var rawItems []rawItem
 
 	err := filepath.Walk(pkgDir, func(fullPath string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -230,6 +233,28 @@ func scanPkgDir(pkgDir string) ([]FileEntry, int64, error) {
 		if rel == ".FLP" || strings.HasPrefix(rel, ".FLP/") {
 			return fmt.Errorf("reserved path %q must not exist in package rootfs", rel)
 		}
+		rawItems = append(rawItems, rawItem{rel: rel, fullPath: fullPath, info: info})
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+
+	// Sort by final archive RelPath BEFORE hardlink deduplication so the
+	// first emitted entry for each inode is always TypeReg and all later
+	// archive entries for the same inode are TypeLink.
+	sort.Slice(rawItems, func(i, j int) bool {
+		return rawItems[i].rel < rawItems[j].rel
+	})
+
+	var entries []FileEntry
+	var installSize int64
+	seenInodes := make(map[devIno]string)
+
+	for _, item := range rawItems {
+		info := item.info
+		rel := item.rel
+		fullPath := item.fullPath
 
 		uid, gid := 0, 0
 		var inodeKey devIno
@@ -258,7 +283,7 @@ func scanPkgDir(pkgDir string) ([]FileEntry, int64, error) {
 		case info.Mode()&os.ModeSymlink != 0:
 			lnk, err := os.Readlink(fullPath)
 			if err != nil {
-				return err
+				return nil, 0, err
 			}
 			entry.Type = "sym"
 			entry.LinkTarget = lnk
@@ -270,32 +295,25 @@ func scanPkgDir(pkgDir string) ([]FileEntry, int64, error) {
 					entry.Type = "lnk"
 					entry.LinkTarget = firstPath
 					entries = append(entries, entry)
-					return nil
+					continue
 				}
 				seenInodes[inodeKey] = rel
 			}
 			hash, err := sha256File(fullPath)
 			if err != nil {
-				return err
+				return nil, 0, err
 			}
 			entry.Type = "reg"
 			entry.Size = info.Size()
 			entry.SHA256 = hash
 			installSize += info.Size()
 		default:
-			return nil
+			continue
 		}
 
 		entries = append(entries, entry)
-		return nil
-	})
-	if err != nil {
-		return nil, 0, err
 	}
 
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].RelPath < entries[j].RelPath
-	})
 	return entries, installSize, nil
 }
 
