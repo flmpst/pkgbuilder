@@ -204,6 +204,18 @@ func (r *Recipe) Validate() error {
 	if strings.TrimSpace(r.Package.Version) == "" {
 		return fmt.Errorf("package.version is required")
 	}
+	if strings.ContainsAny(r.Package.Version, " \t/\\:\x00") || strings.Contains(r.Package.Version, "..") {
+		return fmt.Errorf("package.version %q contains invalid characters", r.Package.Version)
+	}
+	if strings.ContainsAny(r.Package.Arch, " \t/\\:\x00") || strings.Contains(r.Package.Arch, "..") {
+		return fmt.Errorf("package.arch %q contains invalid characters", r.Package.Arch)
+	}
+	if r.Build.Subdir != "" {
+		cleanSub := filepath.Clean(r.Build.Subdir)
+		if filepath.IsAbs(r.Build.Subdir) || cleanSub == ".." || strings.HasPrefix(cleanSub, ".."+string(os.PathSeparator)) {
+			return fmt.Errorf("build.subdir %q escapes source directory", r.Build.Subdir)
+		}
+	}
 	if !containsStr(ValidMultiArch, r.Package.MultiArch) {
 		return fmt.Errorf("invalid package.multi_arch %q (allowed: %s)",
 			r.Package.MultiArch, strings.Join(ValidMultiArch, ", "))
@@ -223,6 +235,9 @@ func (r *Recipe) Validate() error {
 		isHTTP := strings.HasPrefix(s.URL, "http://") || strings.HasPrefix(s.URL, "https://")
 		if isHTTP && !s.SkipVerify && strings.TrimSpace(s.SHA256) == "" {
 			return fmt.Errorf("sources[%d] (%s): sha256 is required for HTTP/HTTPS sources (or set skip_verify = true)", i, s.URL)
+		}
+		if s.Filename != "" && (strings.ContainsAny(s.Filename, "/\\\x00") || s.Filename == "." || s.Filename == ".." || strings.Contains(s.Filename, "..")) {
+			return fmt.Errorf("sources[%d].filename %q contains invalid path characters", i, s.Filename)
 		}
 	}
 	for splitName, sp := range r.Splits {
@@ -322,8 +337,13 @@ func (r *Recipe) ResolveTarget(arch string) ResolvedTarget {
 		Install:     install,
 	}
 
-	if arch == "i386" && t.LibDir == "/usr/lib" {
-		t.LibDir = "/usr/lib32"
+	if arch == "i386" {
+		if t.LibDir == "/usr/lib" {
+			t.LibDir = "/usr/lib32"
+		}
+		if r.Build.StripNonLib == nil {
+			t.StripNonLib = true
+		}
 	}
 
 	if ov, ok := r.Arch[arch]; ok {

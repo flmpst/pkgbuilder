@@ -130,7 +130,11 @@ func fetchHTTP(src recipe.SourceSpec, srcDir, cacheDir string) (string, error) {
 	}
 	destDir := srcDir
 	if cacheDir != "" {
-		destDir = cacheDir
+		urlSum := sha256.Sum256([]byte(src.URL))
+		destDir = filepath.Join(cacheDir, hex.EncodeToString(urlSum[:8]))
+		if err := os.MkdirAll(destDir, 0755); err != nil {
+			return "", err
+		}
 	}
 	dest := filepath.Join(destDir, filename)
 
@@ -143,7 +147,8 @@ func fetchHTTP(src recipe.SourceSpec, srcDir, cacheDir string) (string, error) {
 	}
 
 	tmpPath := dest + ".part"
-	resp, err := http.Get(src.URL) //nolint:gosec
+	client := &http.Client{Timeout: 10 * time.Minute}
+	resp, err := client.Get(src.URL) //nolint:gosec
 	if err != nil {
 		return "", fmt.Errorf("download %s: %w", src.URL, err)
 	}
@@ -281,11 +286,17 @@ func extractTar(filePath, destDir, comp string) error {
 		return err
 	}
 
-	type dirTime struct {
+	type dirMeta struct {
 		path  string
+		mode  os.FileMode
 		mtime time.Time
 	}
-	var dirTimes []dirTime
+	type pendingSymlink struct {
+		target   string
+		linkname string
+	}
+	var dirMetas []dirMeta
+	var symlinks []pendingSymlink
 
 	tr := tar.NewReader(r)
 	for {
@@ -302,16 +313,26 @@ func extractTar(filePath, destDir, comp string) error {
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, os.FileMode(hdr.Mode)&0777); err != nil {
+			if err := ensureNoSymlinkParent(absDest, target); err != nil {
 				return err
 			}
-			if !hdr.ModTime.IsZero() {
-				dirTimes = append(dirTimes, dirTime{path: target, mtime: hdr.ModTime})
+			// Use writable mode during extraction so read-only (e.g. 0555) dirs allow children.
+			if err := os.MkdirAll(target, 0755); err != nil {
+				return err
 			}
+			dirMetas = append(dirMetas, dirMeta{
+				path:  target,
+				mode:  os.FileMode(hdr.Mode) & 0777,
+				mtime: hdr.ModTime,
+			})
 		case tar.TypeReg, tar.TypeRegA:
 			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 				return err
 			}
+			if err := ensureNoSymlinkParent(absDest, target); err != nil {
+				return err
+			}
+			_ = os.Remove(target)
 			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode)&0777)
 			if err != nil {
 				return err
@@ -320,18 +341,16 @@ func extractTar(filePath, destDir, comp string) error {
 				out.Close()
 				return err
 			}
-			out.Close()
+			if err := out.Close(); err != nil {
+				return err
+			}
 			if !hdr.ModTime.IsZero() {
 				_ = os.Chtimes(target, hdr.ModTime, hdr.ModTime)
 			}
 		case tar.TypeSymlink:
-			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-				return err
-			}
-			_ = os.Remove(target)
-			if err := os.Symlink(hdr.Linkname, target); err != nil {
-				return err
-			}
+			// Defer symlink creation until all regular files/dirs are extracted
+			// so earlier symlinks cannot redirect subsequent writes outside absDest.
+			symlinks = append(symlinks, pendingSymlink{target: target, linkname: hdr.Linkname})
 		case tar.TypeLink:
 			linkTarget, err := safeJoin(absDest, hdr.Linkname)
 			if err != nil {
@@ -340,15 +359,38 @@ func extractTar(filePath, destDir, comp string) error {
 			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 				return err
 			}
+			if err := ensureNoSymlinkParent(absDest, target); err != nil {
+				return err
+			}
+			if err := ensureNoSymlinkParent(absDest, linkTarget); err != nil {
+				return err
+			}
 			_ = os.Remove(target)
 			if err := os.Link(linkTarget, target); err != nil {
 				return err
 			}
 		}
 	}
-	for i := len(dirTimes) - 1; i >= 0; i-- {
-		dt := dirTimes[i]
-		_ = os.Chtimes(dt.path, dt.mtime, dt.mtime)
+	for _, sl := range symlinks {
+		if err := os.MkdirAll(filepath.Dir(sl.target), 0755); err != nil {
+			return err
+		}
+		if err := ensureNoSymlinkParent(absDest, sl.target); err != nil {
+			return err
+		}
+		_ = os.Remove(sl.target)
+		if err := os.Symlink(sl.linkname, sl.target); err != nil {
+			return err
+		}
+	}
+	for i := len(dirMetas) - 1; i >= 0; i-- {
+		dm := dirMetas[i]
+		if dm.mode != 0 {
+			_ = os.Chmod(dm.path, dm.mode)
+		}
+		if !dm.mtime.IsZero() {
+			_ = os.Chtimes(dm.path, dm.mtime, dm.mtime)
+		}
 	}
 	return nil
 }
@@ -405,6 +447,33 @@ func safeJoin(baseDir, rel string) (string, error) {
 		return "", fmt.Errorf("archive path traversal detected: %s", rel)
 	}
 	return cleaned, nil
+}
+
+// ensureNoSymlinkParent verifies that no existing parent directory component
+// between baseDir and target is a symlink.
+func ensureNoSymlinkParent(baseDir, target string) error {
+	rel, err := filepath.Rel(baseDir, filepath.Dir(target))
+	if err != nil || rel == "." || rel == "" {
+		return nil
+	}
+	cur := baseDir
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("archive path %q traverses symlink component %q", target, cur)
+		}
+	}
+	return nil
 }
 
 func runCmd(dir, name string, args ...string) error {

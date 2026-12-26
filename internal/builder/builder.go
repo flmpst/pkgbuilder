@@ -2,6 +2,7 @@ package builder
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/flmpst/pkgbuilder/internal/elfscan"
 	"github.com/flmpst/pkgbuilder/internal/fetch"
@@ -114,6 +116,9 @@ func Build(r *recipe.Recipe, opts Options) (*BuildResult, error) {
 			_ = os.RemoveAll(filepath.Join(pkgDir, rel))
 		}
 	}
+
+	// Remove global Texinfo dir index so GNU packages never conflict in fmpm.
+	_ = os.Remove(filepath.Join(pkgDir, "usr/share/info/dir"))
 
 	if target.Strip && !opts.NoStrip {
 		stripBinaries(pkgDir)
@@ -485,18 +490,47 @@ func runPhase(name, script, workDir string, env []string) error {
 	return nil
 }
 
+func isELFFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	if _, err := io.ReadFull(f, magic[:]); err != nil {
+		return false
+	}
+	return magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F'
+}
+
 func stripBinaries(pkgDir string) {
 	if _, err := exec.LookPath("strip"); err != nil {
 		return
 	}
+	type devIno struct{ dev, ino uint64 }
+	seen := make(map[devIno]struct{})
 	_ = filepath.Walk(pkgDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || !info.Mode().IsRegular() {
 			return nil
 		}
+		if !isELFFile(path) {
+			return nil
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			k := devIno{dev: uint64(st.Dev), ino: uint64(st.Ino)}
+			if _, dup := seen[k]; dup {
+				return nil
+			}
+			seen[k] = struct{}{}
+		}
+		origMode := info.Mode()
 		if strings.HasSuffix(path, ".so") || strings.Contains(filepath.Base(path), ".so.") {
 			_ = exec.Command("strip", "--strip-unneeded", path).Run()
-		} else if info.Mode().Perm()&0111 != 0 {
+		} else if origMode.Perm()&0111 != 0 {
 			_ = exec.Command("strip", "--strip-all", path).Run()
+		}
+		if origMode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+			_ = os.Chmod(path, origMode)
 		}
 		return nil
 	})

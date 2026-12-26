@@ -47,14 +47,20 @@ func ScanDir(pkgDir string) (*Result, error) {
 		}
 
 		// Record DT_SONAME as a provided capability (only for shared libs in standard lib dirs).
+		relPath, _ := filepath.Rel(pkgDir, path)
+		relDir := filepath.ToSlash(filepath.Dir(relPath))
+		inStdLibDir := relDir == "lib" || relDir == "lib32" || relDir == "lib64" ||
+			relDir == "usr/lib" || relDir == "usr/lib32" || relDir == "usr/lib64"
 		if sonames, err := ef.DynString(elf.DT_SONAME); err == nil {
 			for _, so := range sonames {
 				if so == "" {
 					continue
 				}
 				capStr := fmt.Sprintf("%s(%s)", so, archTag)
-				providesSet[capStr] = struct{}{}
 				selfSONAMEs[capStr] = struct{}{}
+				if inStdLibDir {
+					providesSet[capStr] = struct{}{}
+				}
 			}
 		}
 
@@ -160,18 +166,19 @@ func parseVerNeed(ef *elf.File) map[string][]string {
 	}
 
 	bo := ef.ByteOrder
-	offset := uint32(0)
-	for int(offset)+16 <= len(data) {
+	offset := uint64(0)
+	maxEntries := len(data)/16 + 1
+	for iter := 0; iter < maxEntries && offset+16 <= uint64(len(data)); iter++ {
 		vnCnt := bo.Uint16(data[offset+2 : offset+4])
 		vnFile := bo.Uint32(data[offset+4 : offset+8])
-		vnAux := bo.Uint32(data[offset+8 : offset+12])
-		vnNext := bo.Uint32(data[offset+12 : offset+16])
+		vnAux := uint64(bo.Uint32(data[offset+8 : offset+12]))
+		vnNext := uint64(bo.Uint32(data[offset+12 : offset+16]))
 
 		libName := readCString(strData, vnFile)
 		auxOff := offset + vnAux
-		for i := uint16(0); i < vnCnt && int(auxOff)+16 <= len(data); i++ {
+		for i := uint16(0); i < vnCnt && auxOff+16 <= uint64(len(data)); i++ {
 			vnaName := bo.Uint32(data[auxOff+8 : auxOff+12])
-			vnaNext := bo.Uint32(data[auxOff+12 : auxOff+16])
+			vnaNext := uint64(bo.Uint32(data[auxOff+12 : auxOff+16]))
 			if symVer := readCString(strData, vnaName); symVer != "" && libName != "" {
 				out[libName] = append(out[libName], symVer)
 			}
