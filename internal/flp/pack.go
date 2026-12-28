@@ -260,8 +260,7 @@ func scanPkgDir(pkgDir string) ([]FileEntry, int64, error) {
 		var inodeKey devIno
 		hasStat := false
 		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			uid = int(st.Uid)
-			gid = int(st.Gid)
+			uid, gid = normalizeBuildOwnership(int(st.Uid), int(st.Gid), os.Geteuid(), os.Getegid())
 			inodeKey = devIno{dev: uint64(st.Dev), ino: uint64(st.Ino)}
 			hasStat = true
 		}
@@ -366,6 +365,12 @@ func writeFSEntry(tw *tar.Writer, e FileEntry) error {
 		ModTime: e.ModTime,
 		Format:  tar.FormatPAX,
 	}
+	if e.UID == 0 {
+		hdr.Uname = "root"
+	}
+	if e.GID == 0 {
+		hdr.Gname = "root"
+	}
 	switch e.Type {
 	case "dir":
 		hdr.Name = e.RelPath + "/"
@@ -432,4 +437,19 @@ func normalizeSlices(m *Meta) {
 	if m.Backup == nil {
 		m.Backup = []string{}
 	}
+}
+
+// normalizeBuildOwnership prevents leaking an unprivileged build user's
+// UID/GID into packaged .flp manifests and tar headers. When running as root
+// (or fakeroot), intentional non-zero ownership set by a recipe is preserved.
+func normalizeBuildOwnership(uid, gid, buildEUID, buildEGID int) (int, int) {
+	if buildEUID != 0 {
+		if uid == buildEUID {
+			uid = 0
+		}
+		if gid == buildEGID {
+			gid = 0
+		}
+	}
+	return uid, gid
 }

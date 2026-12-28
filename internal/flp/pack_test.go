@@ -50,3 +50,16 @@ func TestPackAndInspectAllCompressions(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeBuildOwnership(t *testing.T) {
+	// Unprivileged build user UID/GID must normalize to root:root (0:0).
+	uid, gid := normalizeBuildOwnership(1000, 1000, 1000, 1000)
+	if uid != 0 || gid != 0 {
+		t.Fatalf("expected 0:0 for unprivileged build user, got %d:%d", uid, gid)
+	}
+	// Root build preserves intentional non-zero ownership.
+	uid, gid = normalizeBuildOwnership(7, 7, 0, 0)
+	if uid != 7 || gid != 7 {
+		t.Fatalf("expected 7:7 preserved for root build, got %d:%d", uid, gid)
+	}
+}
