@@ -60,6 +60,11 @@ func ScanDir(pkgDir string) (*Result, error) {
 				selfSONAMEs[capStr] = struct{}{}
 				if inStdLibDir {
 					providesSet[capStr] = struct{}{}
+					for _, symVer := range parseVerDef(ef) {
+						if symVer != "" && symVer != so {
+							providesSet[fmt.Sprintf("%s(%s)(%s)", so, symVer, archTag)] = struct{}{}
+						}
+					}
 				}
 			}
 		}
@@ -192,6 +197,63 @@ func parseVerNeed(ef *elf.File) map[string][]string {
 			break
 		}
 		offset += vnNext
+	}
+	return out
+}
+
+// parseVerDef reads SHT_GNU_VERDEF (.gnu.version_d) to extract defined symbol versions
+// (e.g. GLIBC_2.38, GLIBCXX_3.4.30) exported by a shared library.
+// Struct layout (same for ELF32 and ELF64):
+//
+//	Elf_Verdef  (20 bytes): vd_version(u16), vd_flags(u16), vd_ndx(u16), vd_cnt(u16), vd_hash(u32), vd_aux(u32), vd_next(u32)
+//	Elf_Verdaux (8 bytes):  vda_name(u32), vda_next(u32)
+func parseVerDef(ef *elf.File) []string {
+	var out []string
+
+	var sec *elf.Section
+	for _, s := range ef.Sections {
+		if s.Type == elf.SHT_GNU_VERDEF {
+			sec = s
+			break
+		}
+	}
+	if sec == nil || int(sec.Link) >= len(ef.Sections) {
+		return out
+	}
+
+	strData, err := ef.Sections[sec.Link].Data()
+	if err != nil {
+		return out
+	}
+	data, err := sec.Data()
+	if err != nil {
+		return out
+	}
+
+	const verFlgBase = 0x1
+	bo := ef.ByteOrder
+	offset := uint64(0)
+	maxEntries := len(data)/20 + 1
+	for iter := 0; iter < maxEntries && offset+20 <= uint64(len(data)); iter++ {
+		vdFlags := bo.Uint16(data[offset+2 : offset+4])
+		vdCnt := bo.Uint16(data[offset+6 : offset+8])
+		vdAux := uint64(bo.Uint32(data[offset+12 : offset+16]))
+		vdNext := uint64(bo.Uint32(data[offset+16 : offset+20]))
+
+		if vdFlags&verFlgBase == 0 && vdCnt > 0 {
+			auxOff := offset + vdAux
+			if auxOff+8 <= uint64(len(data)) {
+				vdaName := bo.Uint32(data[auxOff : auxOff+4])
+				if symVer := readCString(strData, vdaName); symVer != "" {
+					out = append(out, symVer)
+				}
+			}
+		}
+
+		if vdNext == 0 {
+			break
+		}
+		offset += vdNext
 	}
 	return out
 }
