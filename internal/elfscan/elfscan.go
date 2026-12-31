@@ -51,6 +51,10 @@ func ScanDir(pkgDir string) (*Result, error) {
 		relDir := filepath.ToSlash(filepath.Dir(relPath))
 		inStdLibDir := relDir == "lib" || relDir == "lib32" || relDir == "lib64" ||
 			relDir == "usr/lib" || relDir == "usr/lib32" || relDir == "usr/lib64"
+		baseName := filepath.Base(path)
+		if strings.HasSuffix(baseName, ".so") || strings.Contains(baseName, ".so.") {
+			selfSONAMEs[fmt.Sprintf("%s(%s)", baseName, archTag)] = struct{}{}
+		}
 		if sonames, err := ef.DynString(elf.DT_SONAME); err == nil {
 			for _, so := range sonames {
 				if so == "" {
