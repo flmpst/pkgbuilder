@@ -134,10 +134,7 @@ func PackOnly(r *recipe.Recipe, pkgDir string, opts Options) (*BuildResult, erro
 	if opts.Compression == "" {
 		opts.Compression = flp.CompZstd
 	}
-	target, err := r.ResolveTarget(opts.Arch)
-	if err != nil {
-		return nil, err
-	}
+	target := r.ResolveTarget(opts.Arch)
 	if err := os.MkdirAll(opts.OutDir, 0755); err != nil {
 		return nil, err
 	}
