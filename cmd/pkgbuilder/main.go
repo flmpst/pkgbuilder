@@ -23,6 +23,8 @@ func main() {
 	switch os.Args[1] {
 	case "build", "b":
 		os.Exit(cmdBuild(os.Args[2:]))
+	case "pack":
+		os.Exit(cmdPack(os.Args[2:]))
 	case "lint":
 		os.Exit(cmdLint(os.Args[2:]))
 	case "inspect":
@@ -50,6 +52,7 @@ Usage:
 
 Commands:
   build, b   Build .flp v2 package(s) from recipe.toml
+  pack       Pack an existing staged pkgdir into .flp v2 archive(s)
   lint       Validate recipe.toml without building
   inspect    Read .FLP/meta.json from an existing .flp archive
   migrate    Convert legacy Python-style PKGMETA to recipe.toml
@@ -245,4 +248,57 @@ func defaultCacheDir() string {
 		return ""
 	}
 	return filepath.Join(home, ".cache", "pkgbuilder")
+}
+
+func cmdPack(args []string) int {
+	fs := flag.NewFlagSet("pack", flag.ExitOnError)
+	pkgDir := fs.String("pkgdir", "", "Staged package root directory (required)")
+	arch := fs.String("arch", "", "Target architecture (default: package.arch)")
+	outDir := fs.String("o", ".", "Output directory for .flp packages")
+	compression := fs.String("compression", "zstd", "Archive compression: zstd, gzip, xz, none")
+	noStrip := fs.Bool("no-strip", false, "Disable binary stripping")
+	allowRoot := fs.Bool("allow-root", false, "Allow running pkgbuilder pack as root")
+	_ = fs.Parse(args)
+
+	if os.Geteuid() == 0 && !*allowRoot {
+		fmt.Fprintln(os.Stderr, "error: refusing to run pkgbuilder pack as root (pass --allow-root inside CI/containers)")
+		return 1
+	}
+	if *pkgDir == "" {
+		fmt.Fprintln(os.Stderr, "error: --pkgdir is required")
+		return 1
+	}
+
+	recipePath := "recipe.toml"
+	if fs.NArg() > 0 {
+		recipePath = fs.Arg(0)
+	}
+	r, err := recipe.Load(recipePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	res, err := builder.PackOnly(r, *pkgDir, builder.Options{
+		Arch:        *arch,
+		OutDir:      *outDir,
+		Compression: *compression,
+		NoStrip:     *noStrip,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "pack failed: %v\n", err)
+		return 1
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+	}
+	fmt.Printf("==> Created %s (%d files, install_size=%d bytes)\n",
+		res.OutputPath, res.FileCount, res.InstallSize)
+	for _, sub := range res.Subpackages {
+		for _, w := range sub.Warnings {
+			fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+		}
+		fmt.Printf("==> Created %s (%d files, install_size=%d bytes)\n",
+			sub.OutputPath, sub.FileCount, sub.InstallSize)
+	}
+	return 0
 }

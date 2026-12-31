@@ -122,6 +122,41 @@ func Build(r *recipe.Recipe, opts Options) (*BuildResult, error) {
 		}
 	}
 
+	return packPkgDir(r, pkgDir, workRoot, target, opts)
+}
+
+// PackOnly packages an already-installed pkgDir into .flp v2 archive(s)
+// using the metadata, splits, ELF scanning, and lint rules from r.
+func PackOnly(r *recipe.Recipe, pkgDir string, opts Options) (*BuildResult, error) {
+	if opts.OutDir == "" {
+		opts.OutDir = "."
+	}
+	if opts.Compression == "" {
+		opts.Compression = flp.CompZstd
+	}
+	target, err := r.ResolveTarget(opts.Arch)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(opts.OutDir, 0755); err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(pkgDir)
+	if err != nil {
+		return nil, fmt.Errorf("pkgdir %q: %w", pkgDir, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("pkgdir %q is not a directory", pkgDir)
+	}
+	workRoot, err := os.MkdirTemp("", fmt.Sprintf("pkgbuilder-pack-%s-%s-*", r.Package.Name, target.Arch))
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(workRoot)
+	return packPkgDir(r, pkgDir, workRoot, target, opts)
+}
+
+func packPkgDir(r *recipe.Recipe, pkgDir, workRoot string, target recipe.ResolvedTarget, opts Options) (*BuildResult, error) {
 	// Remove global Texinfo dir index so GNU packages never conflict in fmpm.
 	_ = os.Remove(filepath.Join(pkgDir, "usr/share/info/dir"))
 
