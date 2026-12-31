@@ -44,6 +44,11 @@ var allowedTopLevel = map[string]bool{
 	"lib64": true, "opt": true, "sbin": true, "srv": true, "usr": true, "var": true,
 }
 
+var filesystemExtraTopLevel = map[string]bool{
+	"dev": true, "home": true, "media": true, "mnt": true,
+	"proc": true, "root": true, "run": true, "sys": true, "tmp": true,
+}
+
 func Build(r *recipe.Recipe, opts Options) (*BuildResult, error) {
 	target := r.ResolveTarget(opts.Arch)
 	if opts.Jobs <= 0 {
@@ -244,7 +249,7 @@ func packDir(rootDir string, meta *flp.Meta, postCommit string, autoELF bool, op
 		meta.Depends = mergeUnique(meta.Depends, scanRes.Depends)
 	}
 
-	warnings, err := lintPkgDir(rootDir, meta.Backup)
+	warnings, err := lintPkgDir(meta.Name, rootDir, meta.Backup)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", meta.Name, err)
 	}
@@ -536,7 +541,7 @@ func stripBinaries(pkgDir string) {
 	})
 }
 
-func lintPkgDir(pkgDir string, backup []string) ([]string, error) {
+func lintPkgDir(pkgName, pkgDir string, backup []string) ([]string, error) {
 	entries, err := os.ReadDir(pkgDir)
 	if err != nil {
 		return nil, err
@@ -547,7 +552,7 @@ func lintPkgDir(pkgDir string, backup []string) ([]string, error) {
 
 	var warnings []string
 	for _, e := range entries {
-		if !allowedTopLevel[e.Name()] {
+		if !allowedTopLevel[e.Name()] && !(pkgName == "filesystem" && filesystemExtraTopLevel[e.Name()]) {
 			return nil, fmt.Errorf("lint error: unexpected top-level path %q in package rootfs", e.Name())
 		}
 	}
