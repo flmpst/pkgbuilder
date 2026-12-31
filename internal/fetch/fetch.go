@@ -148,7 +148,13 @@ func fetchHTTP(src recipe.SourceSpec, srcDir, cacheDir string) (string, error) {
 
 	tmpPath := dest + ".part"
 	client := &http.Client{Timeout: 10 * time.Minute}
-	resp, err := client.Get(src.URL) //nolint:gosec
+	req, err := http.NewRequest(http.MethodGet, src.URL, nil)
+	if err != nil {
+		return "", fmt.Errorf("download %s: %w", src.URL, err)
+	}
+	req.Header.Set("User-Agent", "curl/8.12.1")
+	req.Header.Set("Accept", "*/*")
+	resp, err := client.Do(req) //nolint:gosec
 	if err != nil {
 		return "", fmt.Errorf("download %s: %w", src.URL, err)
 	}
