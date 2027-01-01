@@ -61,6 +61,9 @@ type PackageSpec struct {
 	Essential   bool     `toml:"essential"`
 	MultiArch   string   `toml:"multi_arch"`
 	Impact      string   `toml:"impact"`
+	Provides    []string `toml:"provides"`
+	Conflicts   []string `toml:"conflicts"`
+	Replaces    []string `toml:"replaces"`
 	Backup      []string `toml:"backup"`
 	Notices     []string `toml:"notices"`
 }
@@ -192,6 +195,30 @@ func (r *Recipe) applyDefaults() {
 	if r.Build.LibDir == "" {
 		r.Build.LibDir = "/usr/lib"
 	}
+	r.Depends.Provides = mergeUniqueStrings(r.Depends.Provides, r.Package.Provides)
+	r.Depends.Conflicts = mergeUniqueStrings(r.Depends.Conflicts, r.Package.Conflicts)
+	r.Depends.Replaces = mergeUniqueStrings(r.Depends.Replaces, r.Package.Replaces)
+}
+
+func mergeUniqueStrings(a, b []string) []string {
+	if len(b) == 0 {
+		return a
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, s := range a {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	for _, s := range b {
+		if _, ok := seen[s]; !ok {
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (r *Recipe) Validate() error {
